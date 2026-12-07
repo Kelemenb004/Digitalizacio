@@ -285,37 +285,20 @@ def footer(prefix="/"):
   </footer>'''
 
 def player(prefix="/"):
-    return f'''  <div class="audio-player hidden" id="audioPlayer" role="region" aria-label="Lejátszó">
-    <div class="player-inner">
-      <div class="player-info">
-        <div class="player-title" id="playerTitle">—</div>
-        <div class="player-speaker" id="playerSpeaker">—</div>
-      </div>
-      <div class="player-controls" role="group" aria-label="Lejátszóvezérlők">
-        <button class="ctrl-btn" id="skipBack" aria-label="10 másodpercet visszaugorni">−10s</button>
-        <button class="ctrl-btn play-btn" id="playBtn" aria-label="Lejátszás">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true"><polygon points="5,2 21,12 5,22"/></svg>
-        </button>
-        <button class="ctrl-btn" id="skipFwd" aria-label="10 másodpercet előreugorni">+10s</button>
-      </div>
-      <div class="player-timeline" role="group" aria-label="Lejátszási idő">
-        <span class="time-current" id="timeCurrent">0:00</span>
-        <input type="range" id="progressBar" class="progress-bar" min="0" max="100" step="0.1" value="0" aria-label="Lejátszási pozíció">
-        <span class="time-total" id="timeTotal">0:00</span>
-      </div>
-      <label for="speedSelect" class="sr-only">Sebesség</label>
-      <select id="speedSelect" class="speed-select" aria-label="Lejátszási sebesség">
-        <option value="0.75">0.75×</option><option value="1" selected>1×</option>
-        <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-      </select>
-      <button class="ctrl-btn close-btn" id="playerClose" aria-label="Lejátszó bezárása">✕</button>
-    </div>
-    <p class="player-error hidden" id="playerError" role="alert"></p>
-    <audio id="audioElement" preload="none"></audio>
-  </div>
-  <style>.sr-only{{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}}</style>
-  <script src="/config.js"></script>
-  <script src="/igehirdeto.js"></script>'''
+    """A főoldal (index.html) lejátszója – mini-sáv + nagy nézet –, hogy minden oldalon
+    ugyanaz legyen. Az index.html-ből olvassa ki, így mindig szinkronban marad vele."""
+    kezd = "<!-- ===== Audio lejátszó (alul rögzített) ===== -->"
+    veg = "<!-- Képernyőolvasóhoz láthatatlan osztály -->"
+    with open("index.html", encoding="utf-8") as f:
+        idx = f.read()
+    if kezd not in idx or veg not in idx:
+        raise SystemExit("HIBA: az index.html-ben nem találom a lejátszó jelölőit (%s … %s)" % (kezd, veg))
+    markup = idx[idx.index(kezd):idx.index(veg)].rstrip()
+    markup = markup.replace('src="images/', 'src="/images/')
+    return ("  " + markup + "\n"
+            "  <style>.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}</style>\n"
+            '  <script src="/config.js"></script>\n'
+            '  <script src="/app.js"></script>')
 
 
 # Sablon-építő függvények (a fő generátor használja)
@@ -764,8 +747,7 @@ def main():
             json.dump(L,fp,ensure_ascii=False,separators=(',',':'))
         print("Javitott lectures.json visszairva (%d datum)." % fixed)
 
-    with open("igehirdeto.js","w",encoding="utf-8") as fp: fp.write(IGEHIRDETO_JS)
-    print("igehirdeto.js kiirva.")
+    # (Az igehirdeto.js-t mar nem hasznaljuk: az oldalak a fooldali app.js lejatszojat toltik be.)
 
     marker = "IGEHIRDETO_GENERATOR_CSS_v1"
     try:

@@ -2351,3 +2351,29 @@ a.video-szovegkonyv {
 a.video-szovegkonyv:hover, a.video-szovegkonyv:focus-visible { background: var(--gold); color: var(--navy-dark); }
 [data-theme="dark"] a.video-szovegkonyv { color: var(--gold-light); background: rgba(201, 164, 74, 0.12); border-color: rgba(201, 164, 74, 0.4); }
 [data-theme="dark"] a.video-szovegkonyv:hover { background: var(--gold); color: var(--navy-dark); }
+
+/* =====================================================================
+   Sorozat-léptetés: ⏮ Előző rész / Következő rész ⏭
+   – a nagy nézet fő vezérlősorában, és gépen a mini-sávon is
+   ===================================================================== */
+.pex-resz[hidden], .mini-resz[hidden] { display: none !important; }
+.pex-resz { min-width: 64px; }
+.pex-resz:disabled, .mini-resz:disabled { opacity: 0.28; cursor: default; transform: none !important; }
+.pex-controls:has(.pex-resz:not([hidden])) { gap: 1.4rem; }
+.mini-resz { display: inline-flex; align-items: center; justify-content: center; padding: 0.35rem 0.45rem; }
+.mini-resz svg { width: 18px; height: 18px; }
+@media (max-width: 768px) {
+  .mini-resz { display: none !important; }        /* telefonon a nagy nézetben léptet */
+  .pex-controls:has(.pex-resz:not([hidden])) { gap: 0.9rem; }
+  .pex-resz { min-width: 54px; }
+}
+/* Alacsony képernyőn (laptop, nagyított böngésző) a nagy nézet összébb húzódik, hogy minden látsszon */
+@media (max-height: 780px) {
+  .pex-inner { gap: 0.6rem; padding-bottom: 1rem; }
+  .pex-cover-img { width: min(42vw, 150px); padding: 5px; }
+  .pex-play { width: 62px; height: 62px; }
+}
+@media (max-height: 640px) {
+  .pex-cover-img { width: min(36vw, 104px); }
+  .pex-title { font-size: 1.3rem; }
+}

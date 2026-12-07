@@ -81,17 +81,27 @@ document.addEventListener('DOMContentLoaded', () => {
   setupEventListeners();
   initBackground();
   initHeroBackground();
+  if (!dom.grid) eloadoiKartyak();   // igehirdetői oldal: a generált kártyák a közös lejátszót használják
   loadLectures();
 });
 
 /* ---------- Adatbetöltés ---------- */
 async function loadLectures() {
   try {
-    const res = await fetch('lectures.json');
+    const res = await fetch('/lectures.json');
     if (!res.ok) throw new Error(`HTTP ${res.status} – ${res.statusText}`);
     const raw = await res.json();
 
     state.lectures = raw.map(l => ({ ...l, _rand: Math.random() }));
+
+    if (!dom.grid) {
+      if (state.current) {   // a kártya adataiból indult: most már teljes adat (kategória, sorozat)
+        state.current = state.lectures.find(l => l.path === state.current.path) || state.current;
+        updatePexView(); pexSorozatFrissit(); mediaSessionMetaadat();
+      }
+      eloadoiHash();
+      return;
+    }   // igehirdetői oldal: csak a lejátszóhoz kell (sorozatok, megosztott link)
 
     populateFilters();
     updateStats();
@@ -101,6 +111,7 @@ async function loadLectures() {
 
     dom.loadingState.classList.add('hidden');
   } catch (err) {
+    if (!dom.grid) { console.warn('lectures.json:', err.message); return; }   // a kártyák így is lejátszhatók
     dom.loadingState.classList.add('hidden');
     dom.errorState.classList.remove('hidden');
     dom.errorMsg.textContent = `Nem sikerült betölteni az archívumot: ${err.message}`;
@@ -566,6 +577,49 @@ function createCard(lecture) {
   return article;
 }
 
+/* ---------- Igehirdetői oldalak (igehirdeto_generator.py) ----------
+   A kártyák statikusak (SEO), a lejátszás a közös lejátszóval megy: mini-sáv, nagy nézet,
+   sorozatléptetés, hangerő, megosztás – ugyanúgy, mint a főoldalon. */
+function kartyaFelvetel(card) {
+  const path = card.dataset.path;
+  // amíg a lectures.json nem érkezett meg, a kártya adataiból (kategória, idő nélkül)
+  return state.lectures.find(l => l.path === path) || {
+    path, cim: card.dataset.title || '', eloado: card.dataset.speaker || '',
+    lectio: card.dataset.lectio || '', textus: card.dataset.textus || '', datum: card.dataset.datum || '',
+  };
+}
+function eloadoiKartyak() {
+  document.querySelectorAll('.lecture-card[data-path]').forEach(card => {
+    const path = card.dataset.path;
+    card.querySelector('.card-play-btn')?.addEventListener('click', () => toggleLecture(kartyaFelvetel(card)));
+    const star = card.querySelector('.card-star-btn');
+    if (star) {
+      const fav = state.favorites.has(path);
+      star.classList.toggle('is-favorite', fav);
+      star.textContent = fav ? '★' : '☆';
+      star.setAttribute('aria-label', fav ? 'Kedvencből eltávolítás' : 'Kedvencekhez adás');
+      star.addEventListener('click', () => toggleFavorite(path));
+    }
+    const dl = card.querySelector('.card-download-btn');
+    if (dl) dl.addEventListener('click', e => { e.preventDefault(); downloadLecture(kartyaFelvetel(card), dl); });
+    const sh = card.querySelector('.card-share-btn');
+    if (sh) sh.addEventListener('click', () => shareLecture(kartyaFelvetel(card), sh));
+  });
+}
+function eloadoiHash() {
+  if (!location.hash.startsWith('#felvetel=')) return;
+  try {
+    const card = findCard(decodeURIComponent(location.hash.slice('#felvetel='.length)));
+    if (!card) return;
+    startPlaying(kartyaFelvetel(card));
+    requestAnimationFrame(() => {
+      scrollCardIntoView(card);
+      card.classList.add('just-shared');
+      setTimeout(() => card.classList.remove('just-shared'), 2600);
+    });
+  } catch {}
+}
+
 /* ---------- Audio URL és letöltési fájlnév ---------- */
 function audioUrl(path) {
   // A / jeleket megtartjuk, a szegmenseket külön kódoljuk
@@ -620,6 +674,7 @@ function startPlaying(lecture) {
   history.replaceState(null, '', '#felvetel=' + encodeURIComponent(lecture.path));
   updateCardStates();
   updatePexView();
+  pexSorozatFrissit();
   kovetkezoElrejt();
   mediaSessionMetaadat();
 }
@@ -651,6 +706,7 @@ function stopPlayer() {
   closePex();
   kovetkezoElrejt();
   toltesJelzes();
+  (dom.reszGombok || []).forEach(b => { b.hidden = true; });
   if ('mediaSession' in navigator) {
     try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch {}
   }
@@ -790,19 +846,34 @@ function cachePexDom() {
   dom.pexSpeed       = document.getElementById('pexSpeed');
   dom.pexShare       = document.getElementById('pexShare');
   dom.pexDownload    = document.getElementById('pexDownload');
-  // Sorozat: „‹ Előző rész / Következő rész ›” – a fő vezérlők alá
-  const vezerlok = dom.pex && dom.pex.querySelector('.pex-controls');
-  if (vezerlok && !document.getElementById('pexSorozat')) {
-    const sor = document.createElement('div');
-    sor.className = 'pex-sorozat'; sor.id = 'pexSorozat'; sor.hidden = true;
-    sor.addEventListener('click', e => {
-      const b = e.target.closest('.pex-sorozat-btn'); if (!b) return;
-      const x = sorozatSzomszed(state.current, +b.dataset.irany);
+  // Sorozat: „⏮ Előző rész / Következő rész ⏭” – a fő vezérlősorban (nagy nézet) és a mini-sávon (gépen)
+  const RESZ_IKON = {
+    '-1': '<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22" aria-hidden="true"><rect x="4" y="5" width="2.6" height="14" rx="1"/><polygon points="20,5 20,19 8.5,12"/></svg>',
+    '1':  '<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22" aria-hidden="true"><rect x="17.4" y="5" width="2.6" height="14" rx="1"/><polygon points="4,5 4,19 15.5,12"/></svg>',
+  };
+  const reszGomb = (osztaly, irany, felirat) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = osztaly; b.dataset.irany = irany; b.hidden = true;
+    b.innerHTML = RESZ_IKON[irany] + (felirat ? `<span class="pex-ctrl-label">${felirat}</span>` : '');
+    b.addEventListener('click', () => {
+      const x = sorozatSzomszed(state.current, +irany);
       if (x) { rezges(); startPlaying(x); }
     });
-    vezerlok.after(sor);
+    return b;
+  };
+  const vezerlok = dom.pex && dom.pex.querySelector('.pex-controls');
+  if (vezerlok && !document.getElementById('pexElozoResz')) {
+    const e = reszGomb('pex-ctrl pex-resz', '-1', 'Előző rész'); e.id = 'pexElozoResz';
+    const k = reszGomb('pex-ctrl pex-resz', '1', 'Következő rész'); k.id = 'pexKovResz';
+    vezerlok.prepend(e); vezerlok.append(k);
   }
-  dom.pexSorozat = document.getElementById('pexSorozat');
+  const mini = document.querySelector('.player-controls');
+  if (mini && !document.getElementById('miniElozoResz')) {
+    const e = reszGomb('ctrl-btn mini-resz', '-1'); e.id = 'miniElozoResz';
+    const k = reszGomb('ctrl-btn mini-resz', '1');  k.id = 'miniKovResz';
+    mini.prepend(e); mini.append(k);
+  }
+  dom.reszGombok = [...document.querySelectorAll('#pexElozoResz, #pexKovResz, #miniElozoResz, #miniKovResz')];
 }
 
 function openPex() {
@@ -1006,17 +1077,19 @@ function setupEventListeners() {
 
   if (dom.randomBtn) dom.randomBtn.addEventListener('click', playRandomLecture);
 
-  dom.searchInput.addEventListener('input', debounce(applyFilters, 250));
-  dom.searchBtn.addEventListener('click', applyFilters);
-  dom.searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') applyFilters(); });
+  if (dom.searchInput) {
+    dom.searchInput.addEventListener('input', debounce(applyFilters, 250));
+    dom.searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') applyFilters(); });
+  }
+  dom.searchBtn?.addEventListener('click', applyFilters);
 
   if (dom.igehelyFilter) {
     dom.igehelyFilter.addEventListener('input', debounce(applyFilters, 250));
     dom.igehelyFilter.addEventListener('keydown', e => { if (e.key === 'Enter') applyFilters(); });
   }
 
-  dom.categoryFilter.addEventListener('change', () => { refreshFilterOptions(); applyFilters(); });
-  dom.speakerFilter.addEventListener('change', () => { refreshFilterOptions(); applyFilters(); });
+  dom.categoryFilter?.addEventListener('change', () => { refreshFilterOptions(); applyFilters(); });
+  dom.speakerFilter?.addEventListener('change', () => { refreshFilterOptions(); applyFilters(); });
   dom.yearFilter?.addEventListener('change', () => { refreshFilterOptions(); applyFilters(); });
   if (dom.sortSelect) dom.sortSelect.addEventListener('change', applyFilters);
 
@@ -1030,7 +1103,7 @@ function setupEventListeners() {
     });
   }
 
-  dom.filterReset.addEventListener('click', resetFilters);
+  dom.filterReset?.addEventListener('click', resetFilters);
 
   if (dom.loadMoreBtn) dom.loadMoreBtn.addEventListener('click', loadMoreLectures);
 
@@ -1056,7 +1129,7 @@ function setupEventListeners() {
   if (filtersPanelClose) filtersPanelClose.addEventListener('click', closeFilters);
   if (filtersPanelDone) filtersPanelDone.addEventListener('click', closeFilters);
   if (filtersBackdrop) filtersBackdrop.addEventListener('click', closeFilters);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !filtersPanel.hidden) { e.preventDefault(); closeFilters(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && filtersPanel && !filtersPanel.hidden) { e.preventDefault(); closeFilters(); } });
 
   document.addEventListener('keydown', handleKeyboard);
 }
@@ -1576,8 +1649,8 @@ function mediaSessionMetaadat() {
       artist: l.eloado || 'Kelenföldi Református Egyházközség',
       album:  [l.kategoria, l.datum ? formatDate(l.datum) : ''].filter(Boolean).join(' · ') || 'Digitális Hangarchívum',
       artwork: [
-        { src: new URL('icon-192.png', location.href).href, sizes: '192x192', type: 'image/png' },
-        { src: new URL('icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' },
+        { src: new URL('/icon-192.png', location.href).href, sizes: '192x192', type: 'image/png' },
+        { src: new URL('/icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' },
       ],
     });
   } catch {}
@@ -1614,8 +1687,9 @@ function sorozatSzomszed(l, irany) {
   if (!l) return null;
   const b = sorozatBont(l.cim);
   if (!b) return null;
-  if (!sorozatIndex) {
+  if (!sorozatIndex || sorozatIndex.meret !== state.lectures.length) {
     sorozatIndex = new Map();
+    sorozatIndex.meret = state.lectures.length;
     for (const x of state.lectures) {
       const bx = sorozatBont(x.cim);
       if (!bx) continue;
@@ -1640,13 +1714,18 @@ function sorozatSzomszed(l, irany) {
   return legjobb ? legjobb.x : null;
 }
 function pexSorozatFrissit() {
-  const sor = dom.pexSorozat;
-  if (!sor) return;
+  // Sorozatnál mindkét gomb a helyén marad (a vezérlősor szimmetrikus); amelyik irányban nincs
+  // több rész, az halvány és nem kattintható. Ha a felvétel nem sorozat része, a gombok eltűnnek.
   const elozo = sorozatSzomszed(state.current, -1), kov = sorozatSzomszed(state.current, 1);
-  sor.hidden = !elozo && !kov;
-  sor.innerHTML =
-    (elozo ? `<button type="button" class="pex-sorozat-btn" data-irany="-1" title="${escHtml(elozo.cim)}">‹ Előző rész</button>` : '') +
-    (kov   ? `<button type="button" class="pex-sorozat-btn" data-irany="1" title="${escHtml(kov.cim)}">Következő rész ›</button>` : '');
+  const sorozat = !!(elozo || kov);
+  (dom.reszGombok || []).forEach(b => {
+    const x = b.dataset.irany === '-1' ? elozo : kov;
+    b.hidden = !sorozat;
+    b.disabled = !x;
+    const nev = b.dataset.irany === '-1' ? 'Előző rész' : 'Következő rész';
+    b.title = x ? `${nev}: ${x.cim}` : `Nincs ${b.dataset.irany === '-1' ? 'előző' : 'következő'} rész`;
+    b.setAttribute('aria-label', b.title);
+  });
 }
 
 /* A felvétel végén, ha van következő rész: 8 mp-es visszaszámlálás, „Lejátszás” / „Mégse” */
